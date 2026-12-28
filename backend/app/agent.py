@@ -1,3 +1,4 @@
+import json
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
@@ -207,18 +208,17 @@ def _run_gemini_tool_loop(
     reference_date: date,
 ) -> tuple[list[LiquidationProposal], int, int]:
     from google import genai
-    from google.genai import types
 
     created_proposals: list[LiquidationProposal] = []
     scanned_count = 0
 
-    def scan_expiring_batches(reference_date_arg: str) -> dict:
+    def scan_expiring_batches(reference_date: str = "") -> dict:
         nonlocal scanned_count
-        result = _scan_expiring_batches(db, reference_date_arg)
+        result = _scan_expiring_batches(db, reference_date or date.today().isoformat())
         scanned_count = result["count"]
         return result
 
-    def get_store_policy(store_id_arg: str) -> dict:
+    def get_store_policy(store_id_arg: str = "") -> dict:
         return _get_store_policy_payload(db, store_id_arg or store_id)
 
     def evaluate_liquidation_options(batch_id: str) -> dict:
@@ -250,7 +250,75 @@ def _run_gemini_tool_loop(
             "reference_audit_run_id": audit_run_id or str(audit_run.id),
         }
 
-    client = genai.Client(api_key=settings.gemini_api_key)
+    tool_declarations = [
+        {
+            "type": "function",
+            "name": "scan_expiring_batches",
+            "description": "Memindai batch EXPIRED, CRITICAL, dan EXPIRING_SOON yang belum memiliki proposal pending.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "reference_date": {"type": "string", "description": "Tanggal referensi format YYYY-MM-DD"},
+                },
+                "required": ["reference_date"],
+            },
+        },
+        {
+            "type": "function",
+            "name": "get_store_policy",
+            "description": "Mengambil kebijakan margin minimum, diskon maksimum, biaya retur, dan cooldown toko.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "store_id": {"type": "string", "description": "Kode toko, contoh STORE-01"},
+                },
+                "required": ["store_id"],
+            },
+        },
+        {
+            "type": "function",
+            "name": "evaluate_liquidation_options",
+            "description": "Menjalankan kalkulasi deterministik opsi likuidasi untuk satu batch.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "batch_id": {"type": "string", "description": "UUID batch"},
+                },
+                "required": ["batch_id"],
+            },
+        },
+        {
+            "type": "function",
+            "name": "create_approval_proposal",
+            "description": "Membuat draft proposal likuidasi berstatus PENDING_APPROVAL.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "audit_run_id": {"type": "string"},
+                    "batch_id": {"type": "string"},
+                    "recommended_route": {
+                        "type": "string",
+                        "enum": ["RETURN_SUPPLIER", "CLEARANCE_DISCOUNT", "QUARANTINE"],
+                    },
+                    "rationale": {"type": "string"},
+                },
+                "required": ["audit_run_id", "batch_id", "recommended_route", "rationale"],
+            },
+        },
+    ]
+
+    available_functions = {
+        "scan_expiring_batches": lambda **kwargs: scan_expiring_batches(str(kwargs.get("reference_date", reference_date.isoformat()))),
+        "get_store_policy": lambda **kwargs: get_store_policy(str(kwargs.get("store_id", store_id))),
+        "evaluate_liquidation_options": lambda **kwargs: evaluate_liquidation_options(str(kwargs.get("batch_id", ""))),
+        "create_approval_proposal": lambda **kwargs: create_approval_proposal(
+            audit_run_id=str(kwargs.get("audit_run_id", audit_run.id)),
+            batch_id=str(kwargs.get("batch_id", "")),
+            recommended_route=str(kwargs.get("recommended_route", "")),
+            rationale=str(kwargs.get("rationale", "")),
+        ),
+    }
+
     system_instruction = (
         "Anda adalah agen audit inventori JagaStok untuk manajer toko ritel. "
         "Langkah wajib: "
@@ -260,102 +328,45 @@ def _run_gemini_tool_loop(
         "Jangan menghitung angka finansial sendiri; selalu gunakan hasil tool evaluate_liquidation_options. "
         "Gunakan bahasa Indonesia yang ringkas, faktual, format Rupiah titik (contoh: Rp 34.000), dan tanpa emoji."
     )
-    user_prompt = (
+
+    client = genai.Client(api_key=settings.gemini_api_key)
+    user_input: list | str = (
         f"audit_run_id={audit_run.id}\n"
         f"store_id={store_id}\n"
         f"reference_date={reference_date.isoformat()}\n"
         f"Instruksi manajer: {instruction}"
     )
-    tool_map = {
-        "scan_expiring_batches": scan_expiring_batches,
-        "get_store_policy": get_store_policy,
-        "evaluate_liquidation_options": evaluate_liquidation_options,
-        "create_approval_proposal": create_approval_proposal,
-    }
-    config = types.GenerateContentConfig(
-        system_instruction=system_instruction,
-        temperature=0.1,
-        tools=[
-            types.Tool(
-                function_declarations=[
-                    types.FunctionDeclaration(
-                        name="scan_expiring_batches",
-                        description="Memindai batch EXPIRED, CRITICAL, dan EXPIRING_SOON yang belum memiliki proposal pending.",
-                        parameters=types.Schema(
-                            type=types.Type.OBJECT,
-                            properties={"reference_date": types.Schema(type=types.Type.STRING)},
-                            required=["reference_date"],
-                        ),
-                    ),
-                    types.FunctionDeclaration(
-                        name="get_store_policy",
-                        description="Mengambil kebijakan margin minimum, diskon maksimum, biaya retur, dan cooldown toko.",
-                        parameters=types.Schema(
-                            type=types.Type.OBJECT,
-                            properties={"store_id": types.Schema(type=types.Type.STRING)},
-                            required=["store_id"],
-                        ),
-                    ),
-                    types.FunctionDeclaration(
-                        name="evaluate_liquidation_options",
-                        description="Menjalankan kalkulasi deterministik opsi likuidasi untuk satu batch.",
-                        parameters=types.Schema(
-                            type=types.Type.OBJECT,
-                            properties={"batch_id": types.Schema(type=types.Type.STRING)},
-                            required=["batch_id"],
-                        ),
-                    ),
-                    types.FunctionDeclaration(
-                        name="create_approval_proposal",
-                        description="Membuat draft proposal likuidasi berstatus PENDING_APPROVAL.",
-                        parameters=types.Schema(
-                            type=types.Type.OBJECT,
-                            properties={
-                                "audit_run_id": types.Schema(type=types.Type.STRING),
-                                "batch_id": types.Schema(type=types.Type.STRING),
-                                "recommended_route": types.Schema(type=types.Type.STRING),
-                                "rationale": types.Schema(type=types.Type.STRING),
-                            },
-                            required=["audit_run_id", "batch_id", "recommended_route", "rationale"],
-                        ),
-                    ),
-                ]
-            )
-        ],
-    )
-
-    contents: list = [user_prompt]
+    previous_id: str | None = None
     tool_calls_count = 0
-    for _ in range(24):
-        response = client.models.generate_content(
+
+    for _ in range(16):
+        interaction = client.interactions.create(
             model=settings.gemini_model,
-            contents=contents,
-            config=config,
+            input=user_input,
+            system_instruction=system_instruction,
+            tools=tool_declarations,
+            previous_interaction_id=previous_id,
+            generation_config={"thinking_level": "low"},
         )
-        candidate = response.candidates[0] if response.candidates else None
-        if candidate is None or candidate.content is None:
+        function_results = []
+        for step in interaction.steps:
+            if step.type == "function_call":
+                tool_calls_count += 1
+                fn = available_functions.get(step.name)
+                args = dict(step.arguments or {})
+                result = fn(**args) if fn is not None else {"error": f"Unknown tool: {step.name}"}
+                function_results.append(
+                    {
+                        "type": "function_result",
+                        "name": step.name,
+                        "call_id": step.id,
+                        "result": [{"type": "text", "text": json.dumps(result)}],
+                    }
+                )
+        if not function_results:
             break
-        contents.append(candidate.content)
-        function_calls = [part.function_call for part in candidate.content.parts if part.function_call]
-        if not function_calls:
-            break
-        response_parts = []
-        for fc in function_calls:
-            tool_calls_count += 1
-            fn = tool_map.get(fc.name)
-            args = dict(fc.args or {})
-            if fc.name == "scan_expiring_batches":
-                result = scan_expiring_batches(str(args.get("reference_date", reference_date.isoformat())))
-            elif fc.name == "get_store_policy":
-                result = get_store_policy(str(args.get("store_id", store_id)))
-            elif fn is not None:
-                result = fn(**args)
-            else:
-                result = {"error": f"Unknown tool: {fc.name}"}
-            response_parts.append(
-                types.Part.from_function_response(name=fc.name, response=result)
-            )
-        contents.append(types.Content(role="user", parts=response_parts))
+        user_input = function_results
+        previous_id = interaction.id
 
     return created_proposals, scanned_count, tool_calls_count
 
