@@ -254,6 +254,37 @@ def aggregate_raw_records(
     }
 
 
+def seed_demo_raw_records_if_empty(db: Session) -> None:
+    demo_user, _ = ensure_seed_user_and_policy(db)
+    existing = db.scalar(
+        select(RawStockRecord.id).where(RawStockRecord.owner_id == demo_user.id).limit(1)
+    )
+    if existing is not None:
+        return
+    today = date.today()
+    rng = random.Random(42)
+    objects: list[RawStockRecord] = []
+    for index in range(1, 1001):
+        sku, name, category, cost_price, normal_price, is_returnable, day_offset = rng.choice(RAW_CATALOG)
+        objects.append(
+            RawStockRecord(
+                owner_id=demo_user.id,
+                record_code=f"TXN-{index:04d}",
+                sku=sku,
+                product_name=name,
+                category=category,
+                cost_price=cost_price,
+                normal_price=normal_price,
+                expiry_date=today + timedelta(days=day_offset),
+                unit_qty=rng.randint(1, 3),
+                is_returnable=is_returnable,
+                source_note=rng.choice(SOURCE_NOTES),
+            )
+        )
+    db.bulk_save_objects(objects)
+    db.commit()
+
+
 @router.post("/clear")
 def clear_raw_records(
     current_user: User = Depends(get_current_user),

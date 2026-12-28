@@ -56,6 +56,7 @@ async def lifespan(_: FastAPI):
         )
     with SessionLocal() as db:
         seed_database_if_empty(db)
+        raw_data.seed_demo_raw_records_if_empty(db)
     yield
 
 
