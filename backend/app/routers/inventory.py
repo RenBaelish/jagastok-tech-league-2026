@@ -9,6 +9,8 @@ from app.deterministic import calculate_days_to_expiry, classify_batch_status
 from app.models import Batch, Product, StorePolicy, User
 from app.schemas import (
     BatchCreateRequest,
+    BatchImportRequest,
+    BatchImportResponse,
     BatchListResponse,
     BatchResponse,
     PolicyResponse,
@@ -128,6 +130,68 @@ def create_batch(
     db.refresh(batch)
     batch.product = product
     return _serialize_batch(batch, today)
+
+
+@router.post("/batches/import", response_model=BatchImportResponse)
+def import_batches(
+    payload: BatchImportRequest,
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BatchImportResponse:
+    today = date.today()
+    inserted_products = 0
+    inserted_batches = 0
+    skipped_batches = 0
+    errors: list[str] = []
+
+    for index, row in enumerate(payload.rows, start=1):
+        clean_sku = row.sku.strip().upper()
+        clean_batch = row.batch_code.strip().upper()
+        if row.normal_price < row.cost_price:
+            errors.append(f"Baris {index} ({clean_batch}): harga normal lebih kecil dari HPP.")
+            skipped_batches += 1
+            continue
+
+        product = db.scalar(select(Product).where(Product.sku == clean_sku))
+        if product is None:
+            product = Product(
+                sku=clean_sku,
+                name=row.product_name.strip(),
+                category=row.category,
+                cost_price=Decimal(str(row.cost_price)).quantize(Decimal("0.01")),
+                normal_price=Decimal(str(row.normal_price)).quantize(Decimal("0.01")),
+                is_returnable=row.is_returnable,
+            )
+            db.add(product)
+            db.flush()
+            inserted_products += 1
+
+        duplicate_batch = db.scalar(select(Batch).where(Batch.batch_code == clean_batch))
+        if duplicate_batch is not None:
+            errors.append(f"Baris {index} ({clean_batch}): kode batch sudah ada, dilewati.")
+            skipped_batches += 1
+            continue
+
+        computed_status = classify_batch_status(row.expiry_date, product.category, today)
+        batch = Batch(
+            product_id=product.id,
+            batch_code=clean_batch,
+            qty=row.qty,
+            expiry_date=row.expiry_date,
+            current_price=Decimal(str(row.normal_price)).quantize(Decimal("0.01")),
+            status=computed_status,
+        )
+        db.add(batch)
+        db.flush()
+        inserted_batches += 1
+
+    db.commit()
+    return BatchImportResponse(
+        inserted_products=inserted_products,
+        inserted_batches=inserted_batches,
+        skipped_batches=skipped_batches,
+        errors=errors,
+    )
 
 
 @router.get("/policy", response_model=PolicyResponse)

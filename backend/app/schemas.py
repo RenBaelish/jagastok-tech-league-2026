@@ -111,6 +111,29 @@ class BatchCreateRequest(BaseModel):
     current_price: float = Field(gt=0.0)
 
 
+class BatchImportRow(BaseModel):
+    sku: str = Field(min_length=2, max_length=64)
+    product_name: str = Field(min_length=2, max_length=255)
+    category: CategoryType
+    batch_code: str = Field(min_length=3, max_length=64)
+    qty: int = Field(ge=0, le=1000000)
+    cost_price: float = Field(gt=0.0)
+    normal_price: float = Field(gt=0.0)
+    expiry_date: date
+    is_returnable: bool = True
+
+
+class BatchImportRequest(BaseModel):
+    rows: list[BatchImportRow] = Field(min_length=1, max_length=500)
+
+
+class BatchImportResponse(BaseModel):
+    inserted_products: int
+    inserted_batches: int
+    skipped_batches: int
+    errors: list[str]
+
+
 class StatusDistributionItem(BaseModel):
     status: str
     count: int
