@@ -9,6 +9,7 @@ import {
   Boxes,
   ChevronDown,
   ClipboardCheck,
+  Database,
   Home,
   LogOut,
   Menu,
@@ -33,6 +34,7 @@ import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: Home },
+  { href: "/raw-data", label: "Data mentah", icon: Database },
   { href: "/inventory", label: "Stok batch", icon: Boxes },
   { href: "/import", label: "Import CSV", icon: Upload },
   { href: "/approvals", label: "Approval center", icon: ClipboardCheck },
@@ -41,6 +43,7 @@ const NAV_ITEMS = [
 
 const PAGE_LABELS: Record<string, string> = {
   "/": "Overview",
+  "/raw-data": "Data mentah",
   "/inventory": "Stok batch FEFO",
   "/import": "Import data CSV",
   "/approvals": "Approval center",
@@ -75,6 +78,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
   const [loadingAuditSummary, setLoadingAuditSummary] = React.useState(false);
   const [runningAudit, setRunningAudit] = React.useState(false);
+  const [auditProgress, setAuditProgress] = React.useState(0);
   const [resettingDemo, setResettingDemo] = React.useState(false);
   const currentLabel = PAGE_LABELS[pathname] || "JagaStok";
 
@@ -133,9 +137,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const handleGlobalAudit = async (event: React.FormEvent) => {
     event.preventDefault();
     setRunningAudit(true);
+    setAuditProgress(14);
+    const timer = window.setInterval(() => {
+      setAuditProgress((prev) => {
+        if (prev < 40) {
+          return prev + 9;
+        }
+        if (prev < 72) {
+          return prev + 6;
+        }
+        if (prev < 92) {
+          return prev + 2;
+        }
+        return prev;
+      });
+    }, 650);
     try {
       const result = await runAgentAudit({ instruction: auditInstruction.trim() });
+      window.clearInterval(timer);
+      setAuditProgress(100);
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
       setShowAuditModal(false);
+      setAuditProgress(0);
       if (result.created_proposals_count === 0) {
         showToast({
           title: "Tidak ada draf baru",
@@ -154,12 +177,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }
       router.push("/approvals");
     } catch (err) {
+      window.clearInterval(timer);
+      setAuditProgress(0);
       showToast({
         title: "Audit gagal dijalankan",
         description: err instanceof Error ? err.message : "Periksa koneksi backend.",
         variant: "error",
       });
     } finally {
+      window.clearInterval(timer);
       setRunningAudit(false);
     }
   };
@@ -485,7 +511,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </Button>
             </CardHeader>
             <CardContent>
-              <form onSubmit={(e) => void handleGlobalAudit(e)} className="space-y-4">
+              {runningAudit ? (
+                <div className="space-y-4 py-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-zinc-800">
+                      {auditProgress < 35
+                        ? "Memindai kebijakan toko & batch FEFO..."
+                        : auditProgress < 65
+                        ? "Menghitung margin aman, biaya retur & diskon..."
+                        : auditProgress < 92
+                        ? "Menjalankan evaluasi agen AI Gemini Helium..."
+                        : "Menyusun draf rekomendasi ke Approval center..."}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-[#0F62FE]">
+                      {auditProgress}%
+                    </span>
+                  </div>
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EDF5FF]">
+                    <div
+                      className="h-full rounded-full bg-[#0F62FE] transition-all duration-500 ease-out"
+                      style={{ width: `${auditProgress}%` }}
+                    />
+                  </div>
+                  <div className="space-y-1.5 rounded-xl border border-[#e5e7eb] bg-[#f7f8fa] p-3 text-xs">
+                    <div className={auditProgress >= 14 ? "font-medium text-zinc-950" : "text-zinc-400"}>
+                      1. Pemindaian data stok &amp; batas cut-off FEFO
+                    </div>
+                    <div className={auditProgress >= 35 ? "font-medium text-zinc-950" : "text-zinc-400"}>
+                      2. Kalkulasi ekonomi deterministik (margin 5%, diskon, retur)
+                    </div>
+                    <div className={auditProgress >= 65 ? "font-medium text-zinc-950" : "text-zinc-400"}>
+                      3. Orkestrasi tool calling Gemini Helium
+                    </div>
+                    <div className={auditProgress >= 92 ? "font-medium text-zinc-950" : "text-zinc-400"}>
+                      4. Menyimpan draf ke Approval center
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={(e) => void handleGlobalAudit(e)} className="space-y-4">
                 <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-[#e5e7eb] bg-[#f7f8fa] p-3 text-center text-xs">
                   <div>
                     <div className="text-[11px] text-zinc-500">Total batch</div>
@@ -534,6 +598,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </Button>
                 </div>
               </form>
+              )}
             </CardContent>
           </Card>
         </div>

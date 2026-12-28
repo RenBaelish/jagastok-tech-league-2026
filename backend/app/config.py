@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 720
     gemini_api_key: str = ""
+    gemini_api_keys: str = ""
     gemini_model: str = "gemini-helium"
     gemini_timeout_seconds: int = 55
     demo_manager_email: str
@@ -24,6 +25,18 @@ class Settings(BaseSettings):
 
 def get_cors_origin_list(raw_origins: str) -> list[str]:
     return [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
+
+
+def get_gemini_api_keys() -> list[str]:
+    keys: list[str] = []
+    for raw in settings.gemini_api_keys.split(","):
+        cleaned = raw.strip()
+        if cleaned and cleaned not in keys:
+            keys.append(cleaned)
+    single = settings.gemini_api_key.strip()
+    if single and single not in keys:
+        keys.insert(0, single)
+    return keys
 
 
 settings = Settings()
