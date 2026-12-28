@@ -2,14 +2,11 @@
 
 import * as React from "react";
 import Image from "next/image";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Play } from "lucide-react";
-import logoText from "@/app/public/logo-text.png";
+import { Eye, EyeOff, Mail, Play, User } from "lucide-react";
+import logoOnly from "@/app/public/logo-only.png";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 
 type AuthMode = "login" | "register";
@@ -22,6 +19,7 @@ export default function LoginPage() {
   const [name, setName] = React.useState("");
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
+  const [showPassword, setShowPassword] = React.useState(false);
 
   React.useEffect(() => {
     if (isHydrated && user) {
@@ -76,127 +74,133 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#f7f8fa] px-4 py-10">
-      <div className="w-full max-w-md space-y-5">
-        <div className="flex flex-col items-center gap-2 text-center">
-          <Link href="/" aria-label="Kembali ke beranda">
-            <Image src={logoText} alt="JagaStok" width={140} height={36} className="h-8 w-auto object-contain" priority />
-          </Link>
-          <p className="text-xs text-zinc-500">
-            Manajemen inventori FEFO dengan evaluasi ekonomi deterministik dan persetujuan HITL.
+    <div className="flex min-h-screen items-center justify-center bg-white px-5 py-10">
+      <div className="w-full max-w-sm">
+        <div className="flex flex-col items-center text-center">
+          <Image
+            src={logoOnly}
+            alt="JagaStok"
+            width={40}
+            height={40}
+            className="h-10 w-10 object-contain"
+            priority
+          />
+          <h1 className="mt-4 text-3xl font-semibold tracking-tight text-zinc-950">
+            {mode === "login" ? "Selamat datang" : "Buat akun baru"}
+          </h1>
+          <p className="mt-1.5 text-sm text-zinc-500">
+            {mode === "login"
+              ? "Masukkan email dan kata sandi Anda."
+              : "Lengkapi data untuk mulai mengelola stok FEFO."}
           </p>
         </div>
 
-        <Card className="border-[#e5e7eb] bg-white shadow-sm">
-          <CardHeader className="space-y-3 pb-3">
-            <div className="grid grid-cols-2 rounded-xl border border-[#e5e7eb] bg-[#f2f4f8] p-1">
-              <button
-                type="button"
-                onClick={() => setMode("login")}
-                className={`rounded-lg py-1.5 text-xs font-medium transition-colors ${
-                  mode === "login" ? "bg-white text-zinc-950 shadow-sm" : "text-zinc-600 hover:text-zinc-950"
-                }`}
-              >
-                Masuk
-              </button>
+        <form onSubmit={handleSubmit} className="mt-8 space-y-3.5">
+          {mode === "register" ? (
+            <div className="relative">
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Nama lengkap"
+                minLength={2}
+                required
+                className="h-11 w-full rounded-full border border-[#e5e7eb] bg-white pl-4 pr-11 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-[#0F62FE] focus:outline-none focus:ring-2 focus:ring-[#0F62FE]/15"
+              />
+              <User
+                className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+                strokeWidth={1.75}
+              />
+            </div>
+          ) : null}
+
+          <div className="relative">
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Email"
+              autoComplete="email"
+              required
+              className="h-11 w-full rounded-full border border-[#e5e7eb] bg-white pl-4 pr-11 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-[#0F62FE] focus:outline-none focus:ring-2 focus:ring-[#0F62FE]/15"
+            />
+            <Mail
+              className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400"
+              strokeWidth={1.75}
+            />
+          </div>
+
+          <div className="relative">
+            <input
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === "register" ? "Kata sandi (min. 8 karakter)" : "Kata sandi"}
+              minLength={mode === "register" ? 8 : 1}
+              autoComplete={mode === "register" ? "new-password" : "current-password"}
+              required
+              className="h-11 w-full rounded-full border border-[#e5e7eb] bg-white pl-4 pr-11 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-[#0F62FE] focus:outline-none focus:ring-2 focus:ring-[#0F62FE]/15"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Sembunyikan kata sandi" : "Lihat kata sandi"}
+              className="absolute right-3.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700"
+            >
+              {showPassword ? (
+                <EyeOff className="h-4 w-4" strokeWidth={1.75} />
+              ) : (
+                <Eye className="h-4 w-4" strokeWidth={1.75} />
+              )}
+            </button>
+          </div>
+
+          <Button type="submit" variant="primary" className="mt-2 h-11 w-full text-sm" disabled={isLoggingIn}>
+            {isLoggingIn ? "Memproses..." : mode === "login" ? "Masuk" : "Daftar"}
+          </Button>
+        </form>
+
+        <div className="relative my-5 flex items-center">
+          <div className="flex-1 border-t border-[#e5e7eb]" />
+          <span className="px-3 text-xs text-zinc-400">atau</span>
+          <div className="flex-1 border-t border-[#e5e7eb]" />
+        </div>
+
+        <Button
+          variant="outline"
+          className="h-11 w-full border-[#bfdbfe] bg-[#EDF5FF] text-sm text-[#0F62FE] hover:bg-blue-100"
+          onClick={() => void handleDemo()}
+          disabled={isLoggingIn}
+        >
+          <Play className="h-3.5 w-3.5 fill-[#0F62FE]" strokeWidth={1.75} />
+          Masuk dengan akun demo
+        </Button>
+
+        <p className="mt-6 text-center text-xs text-zinc-500">
+          {mode === "login" ? (
+            <>
+              Belum punya akun?{" "}
               <button
                 type="button"
                 onClick={() => setMode("register")}
-                className={`rounded-lg py-1.5 text-xs font-medium transition-colors ${
-                  mode === "register" ? "bg-white text-zinc-950 shadow-sm" : "text-zinc-600 hover:text-zinc-950"
-                }`}
+                className="font-medium text-[#0F62FE] hover:underline"
               >
-                Daftar akun
+                Daftar sekarang
               </button>
-            </div>
-            <div>
-              <CardTitle className="text-base font-semibold text-zinc-950">
-                {mode === "login" ? "Masuk ke JagaStok" : "Buat akun baru"}
-              </CardTitle>
-              <CardDescription className="mt-1">
-                {mode === "login"
-                  ? "Gunakan email dan kata sandi akun Anda untuk mengelola stok dan persetujuan."
-                  : "Daftar sebagai Manajer Toko untuk mulai menggunakan aplikasi."}
-              </CardDescription>
-            </div>
-          </CardHeader>
-
-          <CardContent className="space-y-4">
-            <form onSubmit={handleSubmit} className="space-y-3">
-              {mode === "register" ? (
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-700">Nama lengkap</label>
-                  <Input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Contoh: Andi Pratama"
-                    minLength={2}
-                    required
-                  />
-                </div>
-              ) : null}
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700">Email</label>
-                <Input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="nama@toko.id"
-                  autoComplete="email"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium text-zinc-700">Kata sandi</label>
-                <Input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === "register" ? "Minimal 8 karakter" : "Masukkan kata sandi"}
-                  minLength={mode === "register" ? 8 : 1}
-                  autoComplete={mode === "register" ? "new-password" : "current-password"}
-                  required
-                />
-              </div>
-
-              <Button type="submit" variant="primary" className="h-10 w-full" disabled={isLoggingIn}>
-                {isLoggingIn
-                  ? "Memproses..."
-                  : mode === "login"
-                  ? "Masuk"
-                  : "Daftar dan masuk"}
-              </Button>
-            </form>
-
-            <div className="relative flex items-center py-1">
-              <div className="flex-1 border-t border-[#e5e7eb]" />
-              <span className="px-3 text-[11px] text-zinc-400">atau coba cepat</span>
-              <div className="flex-1 border-t border-[#e5e7eb]" />
-            </div>
-
-            <Button
-              variant="outline"
-              className="h-10 w-full border-[#bfdbfe] bg-[#EDF5FF] text-[#0F62FE] hover:bg-blue-100"
-              onClick={() => void handleDemo()}
-              disabled={isLoggingIn}
-            >
-              <Play className="h-3.5 w-3.5 fill-[#0F62FE]" strokeWidth={1.75} />
-              Masuk dengan akun demo
-            </Button>
-          </CardContent>
-        </Card>
-
-        <div className="text-center">
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
-            Kembali melihat ringkasan stok (mode baca)
-          </Link>
-        </div>
+            </>
+          ) : (
+            <>
+              Sudah punya akun?{" "}
+              <button
+                type="button"
+                onClick={() => setMode("login")}
+                className="font-medium text-[#0F62FE] hover:underline"
+              >
+                Masuk
+              </button>
+            </>
+          )}
+        </p>
       </div>
     </div>
   );

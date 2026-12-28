@@ -17,6 +17,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  Settings,
   X,
 } from "lucide-react";
 import logoOnly from "@/app/public/logo-only.png";
@@ -32,12 +33,14 @@ const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: Home },
   { href: "/inventory", label: "Stok batch", icon: Boxes },
   { href: "/approvals", label: "Approval center", icon: ClipboardCheck },
+  { href: "/settings", label: "Pengaturan", icon: Settings },
 ];
 
 const PAGE_LABELS: Record<string, string> = {
   "/": "Overview",
   "/inventory": "Stok batch FEFO",
   "/approvals": "Approval center",
+  "/settings": "Pengaturan",
 };
 
 function getInitials(name: string): string {
@@ -360,7 +363,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
-            {isHydrated && user ? (
+            {!isHydrated ? null : user ? (
               <>
                 {isDemoUser ? (
                   <button
