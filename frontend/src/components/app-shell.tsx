@@ -3,7 +3,7 @@
 import * as React from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
   Boxes,
@@ -43,6 +43,7 @@ const PAGE_LABELS: Record<string, string> = {
   "/inventory": "Stok batch FEFO",
   "/import": "Import data CSV",
   "/approvals": "Approval center",
+  "/notifications": "Notifikasi & log",
   "/settings": "Pengaturan",
 };
 
@@ -59,6 +60,7 @@ function getInitials(name: string): string {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { user, isHydrated, isLoggingIn, signInDemo, signOut } = useAuth();
   const { showToast } = useToast();
   const [expanded, setExpanded] = React.useState(false);
@@ -104,6 +106,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       description: "Anda keluar dari akun Manajer Toko.",
       variant: "info",
     });
+    router.replace("/login");
   };
 
   const handleResetDemo = async () => {
@@ -224,9 +227,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <div className={cn("flex flex-col gap-2.5", expanded ? "w-full" : "items-center")}>
           <Link
-            href="/settings"
-            title="Notifikasi & status"
-            aria-label="Notifikasi & status"
+            href="/notifications"
+            title="Notifikasi & log"
+            aria-label="Notifikasi & log"
             className={cn(
               "flex h-9 items-center gap-3 rounded-xl text-zinc-500 transition-colors hover:bg-[#f2f4f8] hover:text-zinc-950",
               expanded ? "w-full px-3 text-xs font-medium" : "w-9 justify-center"

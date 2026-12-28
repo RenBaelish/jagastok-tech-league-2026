@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { CheckCircle2, Info, LogOut, Save, SlidersHorizontal, Sparkles, User as UserIcon } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { DashboardSummary, StorePolicy } from "@/lib/types";
 import { formatDateTime } from "@/lib/utils";
 
 export default function SettingsPage() {
+  const router = useRouter();
   const { user, isHydrated, signOut } = useAuth();
   const { showToast } = useToast();
   const [policy, setPolicy] = React.useState<StorePolicy | null>(null);
@@ -93,6 +95,7 @@ export default function SettingsPage() {
       description: "Anda telah keluar dari akun.",
       variant: "info",
     });
+    router.replace("/login");
   };
 
   const latestAudit = summary?.latest_audit_run;
