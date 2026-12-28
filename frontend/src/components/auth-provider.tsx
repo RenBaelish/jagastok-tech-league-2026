@@ -1,7 +1,15 @@
 "use client";
 
 import * as React from "react";
-import { clearAuthSession, getStoredToken, getStoredUser, loginDemoManager, persistAuthSession } from "@/lib/api";
+import {
+  clearAuthSession,
+  getStoredToken,
+  getStoredUser,
+  loginDemoManager,
+  loginWithEmail,
+  persistAuthSession,
+  registerAccount,
+} from "@/lib/api";
 import { UserInfo } from "@/lib/types";
 
 interface AuthContextValue {
@@ -10,6 +18,8 @@ interface AuthContextValue {
   isHydrated: boolean;
   isLoggingIn: boolean;
   signInDemo: () => Promise<void>;
+  signIn: (email: string, password: string) => Promise<void>;
+  register: (name: string, email: string, password: string) => Promise<void>;
   signOut: () => void;
 }
 
@@ -39,6 +49,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const signIn = React.useCallback(async (email: string, password: string) => {
+    setIsLoggingIn(true);
+    try {
+      const session = await loginWithEmail(email, password);
+      persistAuthSession(session);
+      setToken(session.access_token);
+      setUser(session.user);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }, []);
+
+  const register = React.useCallback(async (name: string, email: string, password: string) => {
+    setIsLoggingIn(true);
+    try {
+      const session = await registerAccount(name, email, password);
+      persistAuthSession(session);
+      setToken(session.access_token);
+      setUser(session.user);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  }, []);
+
   const signOut = React.useCallback(() => {
     clearAuthSession();
     setToken(null);
@@ -46,7 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, token, isHydrated, isLoggingIn, signInDemo, signOut }}>
+    <AuthContext.Provider value={{ user, token, isHydrated, isLoggingIn, signInDemo, signIn, register, signOut }}>
       {children}
     </AuthContext.Provider>
   );

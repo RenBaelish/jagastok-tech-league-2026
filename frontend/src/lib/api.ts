@@ -91,6 +91,20 @@ export function loginDemoManager(): Promise<TokenResponse> {
   return apiRequest<TokenResponse>("/auth/demo", { method: "POST", body: JSON.stringify({}) });
 }
 
+export function loginWithEmail(email: string, password: string): Promise<TokenResponse> {
+  return apiRequest<TokenResponse>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function registerAccount(name: string, email: string, password: string): Promise<TokenResponse> {
+  return apiRequest<TokenResponse>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ name, email, password }),
+  });
+}
+
 export function fetchDashboardSummary(): Promise<DashboardSummary> {
   return apiRequest<DashboardSummary>("/dashboard/summary");
 }

@@ -65,6 +65,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setMobileOpen(false);
   }, [pathname]);
 
+  if (pathname === "/login") {
+    return <>{children}</>;
+  }
+
+  const isDemoUser = Boolean(user?.is_demo);
+
   const handleDemoLogin = async () => {
     try {
       await signInDemo();
@@ -356,15 +362,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center gap-2">
             {isHydrated && user ? (
               <>
-                <button
-                  type="button"
-                  onClick={() => setShowDemoModal(true)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100"
-                >
-                  <span className="h-2 w-2 rounded-full bg-amber-500" />
-                  <span>Mode demo</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-amber-700" strokeWidth={1.75} />
-                </button>
+                {isDemoUser ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowDemoModal(true)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100"
+                  >
+                    <span className="h-2 w-2 rounded-full bg-amber-500" />
+                    <span>Mode demo</span>
+                    <ChevronDown className="h-3.5 w-3.5 text-amber-700" strokeWidth={1.75} />
+                  </button>
+                ) : null}
                 <Link href="/inventory" className="hidden sm:inline-flex">
                   <Button variant="outline" size="sm" className="h-9 px-4">
                     <Boxes className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -379,10 +387,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </Link>
               </>
             ) : (
-              <Button variant="primary" size="sm" className="h-9 px-4" onClick={() => void handleDemoLogin()} disabled={isLoggingIn}>
-                <Play className="h-3 w-3 fill-white" strokeWidth={1.75} />
-                {isLoggingIn ? "Memproses..." : "Masuk demo"}
-              </Button>
+              <>
+                <Link href="/login" className="hidden sm:inline-flex">
+                  <Button variant="outline" size="sm" className="h-9 px-4">
+                    Masuk
+                  </Button>
+                </Link>
+                <Button variant="primary" size="sm" className="h-9 px-4" onClick={() => void handleDemoLogin()} disabled={isLoggingIn}>
+                  <Play className="h-3 w-3 fill-white" strokeWidth={1.75} />
+                  {isLoggingIn ? "Memproses..." : "Masuk demo"}
+                </Button>
+              </>
             )}
           </div>
         </header>

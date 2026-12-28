@@ -20,6 +20,7 @@ export interface UserInfo {
   email: string;
   role: string;
   name: string;
+  is_demo?: boolean;
 }
 
 export interface TokenResponse {
