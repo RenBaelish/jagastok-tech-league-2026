@@ -27,7 +27,8 @@ import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/components/ui/toast";
-import { resetDemoDataset } from "@/lib/api";
+import { fetchDashboardSummary, resetDemoDataset, runAgentAudit } from "@/lib/api";
+import { DashboardSummary } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -67,6 +68,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [showDemoModal, setShowDemoModal] = React.useState(false);
   const [showLogoutModal, setShowLogoutModal] = React.useState(false);
+  const [showAuditModal, setShowAuditModal] = React.useState(false);
+  const [auditSummary, setAuditSummary] = React.useState<DashboardSummary | null>(null);
+  const [auditInstruction, setAuditInstruction] = React.useState(
+    "Prioritaskan batch kritis dan kedaluwarsa minggu ini sambil menjaga batas margin minimum toko."
+  );
+  const [loadingAuditSummary, setLoadingAuditSummary] = React.useState(false);
+  const [runningAudit, setRunningAudit] = React.useState(false);
   const [resettingDemo, setResettingDemo] = React.useState(false);
   const currentLabel = PAGE_LABELS[pathname] || "JagaStok";
 
@@ -107,6 +115,53 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       variant: "info",
     });
     router.replace("/login");
+  };
+
+  const openAuditModal = async () => {
+    setShowAuditModal(true);
+    setLoadingAuditSummary(true);
+    try {
+      const data = await fetchDashboardSummary();
+      setAuditSummary(data);
+    } catch {
+      setAuditSummary(null);
+    } finally {
+      setLoadingAuditSummary(false);
+    }
+  };
+
+  const handleGlobalAudit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setRunningAudit(true);
+    try {
+      const result = await runAgentAudit({ instruction: auditInstruction.trim() });
+      setShowAuditModal(false);
+      if (result.created_proposals_count === 0) {
+        showToast({
+          title: "Tidak ada draf baru",
+          description:
+            result.scanned_count === 0
+              ? "Semua batch berisiko sudah memiliki proposal di Approval center."
+              : `${result.scanned_count} batch dipindai, belum ada perubahan baru.`,
+          variant: "info",
+        });
+      } else {
+        showToast({
+          title: "Audit stok selesai",
+          description: `${result.scanned_count} batch dipindai, ${result.created_proposals_count} draf baru siap ditinjau.`,
+          variant: "success",
+        });
+      }
+      router.push("/approvals");
+    } catch (err) {
+      showToast({
+        title: "Audit gagal dijalankan",
+        description: err instanceof Error ? err.message : "Periksa koneksi backend.",
+        variant: "error",
+      });
+    } finally {
+      setRunningAudit(false);
+    }
   };
 
   const handleResetDemo = async () => {
@@ -384,6 +439,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <ChevronDown className="h-3.5 w-3.5 text-amber-700" strokeWidth={1.75} />
                   </button>
                 ) : null}
+                <Button variant="primary" size="sm" className="h-9 px-4" onClick={() => void openAuditModal()}>
+                  <Play className="h-3 w-3 fill-white" strokeWidth={1.75} />
+                  Jalankan audit
+                </Button>
                 <Link href="/inventory" className="hidden sm:inline-flex">
                   <Button variant="outline" size="sm" className="h-9 px-4">
                     <Boxes className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -409,6 +468,76 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <main className="w-full flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>
+
+      {showAuditModal ? (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4 print:hidden">
+          <div className="fixed inset-0" onClick={() => setShowAuditModal(false)} />
+          <Card className="relative z-10 w-full max-w-md border-[#e5e7eb] bg-white shadow-xl">
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle>Konfirmasi jalankan audit</CardTitle>
+                <CardDescription className="mt-1">
+                  Tinjau jumlah data yang akan dipindai sebelum memulai evaluasi.
+                </CardDescription>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setShowAuditModal(false)} aria-label="Tutup">
+                <X className="h-4 w-4" strokeWidth={1.75} />
+              </Button>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={(e) => void handleGlobalAudit(e)} className="space-y-4">
+                <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-[#e5e7eb] bg-[#f7f8fa] p-3 text-center text-xs">
+                  <div>
+                    <div className="text-[11px] text-zinc-500">Total batch</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold text-zinc-950">
+                      {loadingAuditSummary ? "-" : auditSummary?.total_batches_count ?? 0}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-zinc-500">Kritis / exp</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold text-orange-700">
+                      {loadingAuditSummary
+                        ? "-"
+                        : (auditSummary?.critical_batches_count ?? 0) + (auditSummary?.expired_batches_count ?? 0)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-zinc-500">Segera habis</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold text-amber-700">
+                      {loadingAuditSummary ? "-" : auditSummary?.expiring_soon_batches_count ?? 0}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-700">Instruksi audit</label>
+                  <textarea
+                    value={auditInstruction}
+                    onChange={(e) => setAuditInstruction(e.target.value)}
+                    rows={3}
+                    required
+                    className="w-full rounded-xl border border-[#e5e7eb] bg-[#f7f8fa] px-3 py-2 text-xs text-zinc-950 focus:border-[#0F62FE] focus:outline-none focus:ring-2 focus:ring-[#0F62FE]/15"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <Button variant="outline" onClick={() => setShowAuditModal(false)}>
+                    Batal
+                  </Button>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={runningAudit || loadingAuditSummary || (auditSummary?.total_batches_count ?? 0) === 0}
+                  >
+                    <Play className="h-3.5 w-3.5 fill-white" strokeWidth={1.75} />
+                    {runningAudit ? "Memproses..." : "Mulai audit"}
+                  </Button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
 
       {showLogoutModal ? (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4 print:hidden">
