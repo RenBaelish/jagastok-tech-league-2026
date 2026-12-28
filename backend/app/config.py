@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 720
     gemini_api_key: str = ""
     gemini_model: str = "gemini-helium"
-    gemini_timeout_seconds: int = 25
+    gemini_timeout_seconds: int = 55
     demo_manager_email: str
     demo_manager_password: str
     demo_manager_name: str = "Budi Santoso"

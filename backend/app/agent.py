@@ -1,3 +1,4 @@
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import date, datetime, timezone
@@ -204,7 +205,7 @@ def _run_gemini_tool_loop(
     instruction: str,
     store_id: str,
     reference_date: date,
-) -> tuple[list[LiquidationProposal], int]:
+) -> tuple[list[LiquidationProposal], int, int]:
     from google import genai
     from google.genai import types
 
@@ -252,10 +253,12 @@ def _run_gemini_tool_loop(
     client = genai.Client(api_key=settings.gemini_api_key)
     system_instruction = (
         "Anda adalah agen audit inventori JagaStok untuk manajer toko ritel. "
-        "Wajib panggil get_store_policy, scan_expiring_batches, lalu evaluate_liquidation_options "
-        "untuk setiap batch kandidat, dan buat draft proposal dengan create_approval_proposal. "
+        "Langkah wajib: "
+        "(1) Panggil get_store_policy dan scan_expiring_batches secara paralel dalam satu giliran. "
+        "(2) Panggil evaluate_liquidation_options untuk SEMUA batch kandidat secara paralel dalam satu giliran. "
+        "(3) Panggil create_approval_proposal untuk SEMUA batch kandidat secara paralel dalam satu giliran. "
         "Jangan menghitung angka finansial sendiri; selalu gunakan hasil tool evaluate_liquidation_options. "
-        "Gunakan bahasa Indonesia yang ringkas, faktual, dan tanpa emoji pada rationale."
+        "Gunakan bahasa Indonesia yang ringkas, faktual, format Rupiah titik (contoh: Rp 34.000), dan tanpa emoji."
     )
     user_prompt = (
         f"audit_run_id={audit_run.id}\n"
@@ -322,7 +325,8 @@ def _run_gemini_tool_loop(
     )
 
     contents: list = [user_prompt]
-    for _ in range(16):
+    tool_calls_count = 0
+    for _ in range(24):
         response = client.models.generate_content(
             model=settings.gemini_model,
             contents=contents,
@@ -337,6 +341,7 @@ def _run_gemini_tool_loop(
             break
         response_parts = []
         for fc in function_calls:
+            tool_calls_count += 1
             fn = tool_map.get(fc.name)
             args = dict(fc.args or {})
             if fc.name == "scan_expiring_batches":
@@ -352,7 +357,7 @@ def _run_gemini_tool_loop(
             )
         contents.append(types.Content(role="user", parts=response_parts))
 
-    return created_proposals, scanned_count
+    return created_proposals, scanned_count, tool_calls_count
 
 
 def _run_deterministic_fallback(
@@ -401,7 +406,9 @@ def execute_audit_run(
     execution_mode = "DETERMINISTIC_FALLBACK"
     proposals: list[LiquidationProposal] = []
     scanned_count = 0
+    tool_calls_count = 0
     fallback_reason: str | None = None
+    started_at = time.monotonic()
 
     if settings.gemini_api_key.strip():
         try:
@@ -414,7 +421,9 @@ def execute_audit_run(
                     store_id,
                     reference_date,
                 )
-                proposals, scanned_count = future.result(timeout=settings.gemini_timeout_seconds)
+                proposals, scanned_count, tool_calls_count = future.result(
+                    timeout=settings.gemini_timeout_seconds
+                )
             if proposals or scanned_count == 0:
                 execution_mode = "GEMINI_HELIUM"
             else:
@@ -422,7 +431,7 @@ def execute_audit_run(
         except FuturesTimeoutError:
             fallback_reason = "Gemini request timed out"
         except Exception as exc:
-            fallback_reason = type(exc).__name__
+            fallback_reason = f"{type(exc).__name__}: {str(exc)[:180]}"
 
     if execution_mode != "GEMINI_HELIUM":
         fallback_proposals, fallback_scanned = _run_deterministic_fallback(
@@ -435,12 +444,15 @@ def execute_audit_run(
             proposals = fallback_proposals
         scanned_count = max(scanned_count, fallback_scanned)
 
+    elapsed_seconds = round(time.monotonic() - started_at, 2)
     audit_run.status = "COMPLETED" if execution_mode == "GEMINI_HELIUM" else "COMPLETED_FALLBACK"
     audit_run.summary_json = {
         "execution_mode": execution_mode,
         "model": settings.gemini_model,
         "scanned_count": scanned_count,
         "created_proposals_count": len(proposals),
+        "tool_calls_count": tool_calls_count,
+        "elapsed_seconds": elapsed_seconds,
         "fallback_reason": fallback_reason,
     }
     db.commit()
