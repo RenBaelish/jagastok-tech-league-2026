@@ -1,8 +1,9 @@
 from collections import Counter
 from datetime import date
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
+from app.config import settings
 from app.database import get_db
 from app.deterministic import classify_batch_status
 from app.models import AuditRun, Batch, LiquidationProposal, User
@@ -12,8 +13,8 @@ from app.schemas import (
     DemoResetResponse,
     StatusDistributionItem,
 )
-from app.security import get_current_user
-from app.seed import reset_demo_data
+from app.security import get_current_user, get_optional_current_user
+from app.seed import ensure_seed_user_and_policy, reset_demo_data
 
 
 router = APIRouter(tags=["dashboard"])
@@ -30,9 +31,22 @@ STATUS_ORDER = [
 
 
 @router.get("/dashboard/summary", response_model=DashboardSummaryResponse)
-def get_dashboard_summary(db: Session = Depends(get_db)) -> DashboardSummaryResponse:
+def get_dashboard_summary(
+    current_user: User | None = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+) -> DashboardSummaryResponse:
+    if current_user is None:
+        owner, _ = ensure_seed_user_and_policy(db)
+        owner_id = owner.id
+    else:
+        owner_id = current_user.id
+
     today = date.today()
-    batches = db.scalars(select(Batch).options(joinedload(Batch.product))).all()
+    batches = db.scalars(
+        select(Batch)
+        .options(joinedload(Batch.product))
+        .where(Batch.owner_id == owner_id)
+    ).all()
     status_counter: Counter[str] = Counter()
     total_inventory_value = 0.0
     at_risk_value = 0.0
@@ -52,8 +66,12 @@ def get_dashboard_summary(db: Session = Depends(get_db)) -> DashboardSummaryResp
 
     approved_proposals = db.scalars(
         select(LiquidationProposal)
+        .join(Batch, LiquidationProposal.batch_id == Batch.id)
         .options(joinedload(LiquidationProposal.batch).joinedload(Batch.product))
-        .where(LiquidationProposal.status.in_(["APPROVED", "EDITED"]))
+        .where(
+            Batch.owner_id == owner_id,
+            LiquidationProposal.status.in_(["APPROVED", "EDITED"]),
+        )
     ).all()
 
     estimated_loss_prevented = 0.0
@@ -67,10 +85,20 @@ def get_dashboard_summary(db: Session = Depends(get_db)) -> DashboardSummaryResp
             estimated_loss_prevented += max(0.0, batch_cost_total - float(proposal.discount_margin_loss))
 
     pending_proposals = db.scalars(
-        select(LiquidationProposal.id).where(LiquidationProposal.status == "PENDING_APPROVAL")
+        select(LiquidationProposal.id)
+        .join(Batch, LiquidationProposal.batch_id == Batch.id)
+        .where(
+            Batch.owner_id == owner_id,
+            LiquidationProposal.status == "PENDING_APPROVAL",
+        )
     ).all()
 
-    latest_audit = db.scalar(select(AuditRun).order_by(AuditRun.created_at.desc()).limit(1))
+    latest_audit = db.scalar(
+        select(AuditRun)
+        .where(AuditRun.triggered_by == owner_id)
+        .order_by(AuditRun.created_at.desc())
+        .limit(1)
+    )
     wastage_rate_pct = round((at_risk_value / total_inventory_value) * 100.0, 2) if total_inventory_value > 0 else 0.0
 
     distribution = [
@@ -101,9 +129,14 @@ def get_dashboard_summary(db: Session = Depends(get_db)) -> DashboardSummaryResp
 
 @router.post("/demo/reset", response_model=DemoResetResponse)
 def demo_reset(
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DemoResetResponse:
+    if current_user.email.lower() != settings.demo_manager_email.lower():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Reset demo hanya tersedia pada akun demo.",
+        )
     products_count, batches_count = reset_demo_data(db)
     return DemoResetResponse(
         status="RESET_COMPLETE",

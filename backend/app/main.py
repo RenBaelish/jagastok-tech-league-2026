@@ -15,6 +15,45 @@ async def lifespan(_: FastAPI):
         connection.execute(
             text("ALTER TABLE products ADD COLUMN IF NOT EXISTS is_returnable BOOLEAN NOT NULL DEFAULT TRUE")
         )
+        connection.execute(
+            text("ALTER TABLE store_policies ADD COLUMN IF NOT EXISTS owner_id UUID REFERENCES users(id)")
+        )
+        connection.execute(
+            text("ALTER TABLE products ADD COLUMN IF NOT EXISTS owner_id UUID REFERENCES users(id)")
+        )
+        connection.execute(
+            text("ALTER TABLE batches ADD COLUMN IF NOT EXISTS owner_id UUID REFERENCES users(id)")
+        )
+        connection.execute(
+            text("ALTER TABLE store_policies DROP CONSTRAINT IF EXISTS store_policies_store_id_key")
+        )
+        connection.execute(
+            text("ALTER TABLE products DROP CONSTRAINT IF EXISTS products_sku_key")
+        )
+        connection.execute(
+            text("DROP INDEX IF EXISTS ix_products_sku")
+        )
+        connection.execute(
+            text("ALTER TABLE batches DROP CONSTRAINT IF EXISTS batches_batch_code_key")
+        )
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_policy_owner_store_idx "
+                "ON store_policies (owner_id, store_id)"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_product_owner_sku_idx "
+                "ON products (owner_id, sku)"
+            )
+        )
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_batch_owner_code_idx "
+                "ON batches (owner_id, batch_code)"
+            )
+        )
     with SessionLocal() as db:
         seed_database_if_empty(db)
     yield

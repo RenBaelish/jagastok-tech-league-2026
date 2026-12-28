@@ -75,3 +75,19 @@ def get_current_user(
             detail="Akun pengguna tidak ditemukan.",
         )
     return user
+
+
+def get_optional_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    if credentials is None or not credentials.credentials:
+        return None
+    try:
+        payload = decode_access_token(credentials.credentials)
+        raw_user_id = payload.get("sub")
+        if not raw_user_id:
+            return None
+        return db.get(User, uuid.UUID(raw_user_id))
+    except Exception:
+        return None

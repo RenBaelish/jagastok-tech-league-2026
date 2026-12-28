@@ -260,6 +260,25 @@ export default function OverviewPage() {
         </div>
       </div>
 
+      {isHydrated && user && !loading && totalBatches === 0 ? (
+        <Card className="border-[#bfdbfe] bg-[#EDF5FF]">
+          <CardContent className="flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="text-sm font-semibold text-zinc-950">Belum ada data batch di akun Anda</h2>
+              <p className="mt-1 text-xs text-zinc-700">
+                Pilih template studi kasus siap pakai atau unggah file CSV Anda sendiri di halaman Import untuk mulai memantau stok FEFO.
+              </p>
+            </div>
+            <Link href="/import">
+              <Button variant="primary" size="sm">
+                Import data sekarang
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </Button>
+            </Link>
+          </CardContent>
+        </Card>
+      ) : null}
+
       {isHydrated && !user ? (
         <Card className="border-[#bfdbfe] bg-[#EDF5FF]">
           <CardContent className="flex flex-col items-start justify-between gap-4 p-4 sm:flex-row sm:items-center">

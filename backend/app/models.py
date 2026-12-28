@@ -1,7 +1,20 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, func
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
@@ -23,6 +36,7 @@ class User(Base):
 class StorePolicy(Base):
     __tablename__ = "store_policies"
     __table_args__ = (
+        UniqueConstraint("owner_id", "store_id", name="uq_policy_owner_store"),
         CheckConstraint("min_margin_pct >= 0 AND min_margin_pct < 100", name="ck_policy_min_margin"),
         CheckConstraint("max_discount_pct >= 0 AND max_discount_pct <= 90", name="ck_policy_max_discount"),
         CheckConstraint("return_charge_pct >= 0 AND return_charge_pct <= 100", name="ck_policy_return_charge"),
@@ -30,7 +44,8 @@ class StorePolicy(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    store_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, default="STORE-01")
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
+    store_id: Mapped[str] = mapped_column(String(64), nullable=False, default="STORE-01")
     min_margin_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("5.00"))
     max_discount_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("30.00"))
     return_charge_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("2.50"))
@@ -40,13 +55,15 @@ class StorePolicy(Base):
 class Product(Base):
     __tablename__ = "products"
     __table_args__ = (
+        UniqueConstraint("owner_id", "sku", name="uq_product_owner_sku"),
         CheckConstraint("category IN ('BAKERY', 'DAIRY', 'PACKAGED', 'LONG_SHELF')", name="ck_products_category"),
         CheckConstraint("cost_price > 0", name="ck_products_cost_positive"),
         CheckConstraint("normal_price >= cost_price", name="ck_products_normal_gte_cost"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    sku: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
+    sku: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     category: Mapped[str] = mapped_column(String(32), nullable=False)
     cost_price: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
@@ -59,6 +76,7 @@ class Product(Base):
 class Batch(Base):
     __tablename__ = "batches"
     __table_args__ = (
+        UniqueConstraint("owner_id", "batch_code", name="uq_batch_owner_code"),
         CheckConstraint("qty >= 0", name="ck_batches_qty_non_negative"),
         CheckConstraint("current_price >= 0", name="ck_batches_price_non_negative"),
         CheckConstraint(
@@ -69,8 +87,9 @@ class Batch(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
     product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False, index=True)
-    batch_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    batch_code: Mapped[str] = mapped_column(String(64), nullable=False)
     qty: Mapped[int] = mapped_column(Integer, nullable=False)
     expiry_date: Mapped[date] = mapped_column(Date, nullable=False)
     current_price: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)

@@ -8,7 +8,7 @@ from app.models import User
 from app.rate_limit import SlidingWindowRateLimiter
 from app.schemas import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 from app.security import create_access_token, hash_password, verify_password
-from app.seed import ensure_seed_user_and_policy
+from app.seed import ensure_seed_user_and_policy, ensure_user_policy
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -72,6 +72,8 @@ def register(
         name=payload.name.strip(),
     )
     db.add(user)
+    db.flush()
+    ensure_user_policy(db, user.id)
     db.commit()
     db.refresh(user)
     token = create_access_token(user.id, user.email, user.role)

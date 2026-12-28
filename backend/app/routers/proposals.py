@@ -14,33 +14,33 @@ from app.schemas import (
     ProposalDetailResponse,
     ProposalListResponse,
 )
-from app.security import get_current_user
+from app.security import get_current_user, get_optional_current_user
+from app.seed import ensure_seed_user_and_policy, ensure_user_policy
 
 
 router = APIRouter(prefix="/proposals", tags=["proposals"])
 
 
-def _get_store_policy(db: Session) -> StorePolicy:
-    policy = db.scalar(select(StorePolicy).where(StorePolicy.store_id == settings.default_store_id))
-    if policy is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Kebijakan toko belum dikonfigurasi.",
-        )
-    return policy
-
-
 @router.get("", response_model=ProposalListResponse)
 def list_proposals(
     proposal_status: str | None = Query(default=None, alias="status"),
+    current_user: User | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ) -> ProposalListResponse:
-    policy = _get_store_policy(db)
+    if current_user is None:
+        owner, _ = ensure_seed_user_and_policy(db)
+        owner_id = owner.id
+    else:
+        owner_id = current_user.id
+
+    policy = ensure_user_policy(db, owner_id, settings.default_store_id)
     today = date.today()
     now_utc = datetime.now(timezone.utc)
     stmt = (
         select(LiquidationProposal)
+        .join(Batch, LiquidationProposal.batch_id == Batch.id)
         .options(joinedload(LiquidationProposal.batch).joinedload(Batch.product))
+        .where(Batch.owner_id == owner_id)
         .order_by(LiquidationProposal.decided_at.desc().nulls_first(), LiquidationProposal.id.desc())
     )
     if proposal_status and proposal_status != "ALL":
@@ -91,7 +91,7 @@ def decide_proposal(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ProposalDecisionResponse:
-    policy = _get_store_policy(db)
+    policy = ensure_user_policy(db, current_user.id, settings.default_store_id)
     now_utc = datetime.now(timezone.utc)
     today = date.today()
 
@@ -113,13 +113,16 @@ def decide_proposal(
 
     batch = db.scalar(
         select(Batch)
-        .where(Batch.id == proposal.batch_id)
+        .where(
+            Batch.id == proposal.batch_id,
+            Batch.owner_id == current_user.id,
+        )
         .with_for_update()
     )
     if batch is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Batch terkait proposal tidak ditemukan.",
+            detail="Batch terkait proposal tidak ditemukan pada akun Anda.",
         )
 
     product = db.get(Product, batch.product_id)

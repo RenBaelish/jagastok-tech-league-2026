@@ -18,10 +18,18 @@ from app.schemas import (
     ProductListResponse,
     ProductResponse,
 )
-from app.security import get_current_user
+from app.security import get_current_user, get_optional_current_user
+from app.seed import clear_owner_data, ensure_seed_user_and_policy, ensure_user_policy
 
 
 router = APIRouter(tags=["inventory"])
+
+
+def _resolve_owner_id(db: Session, current_user: User | None):
+    if current_user is None:
+        demo_user, _ = ensure_seed_user_and_policy(db)
+        return demo_user.id
+    return current_user.id
 
 
 def _serialize_batch(batch: Batch, today: date) -> BatchResponse:
@@ -50,8 +58,16 @@ def _serialize_batch(batch: Batch, today: date) -> BatchResponse:
 
 
 @router.get("/products", response_model=ProductListResponse)
-def list_products(db: Session = Depends(get_db)) -> ProductListResponse:
-    products = db.scalars(select(Product).order_by(Product.category.asc(), Product.name.asc())).all()
+def list_products(
+    current_user: User | None = Depends(get_optional_current_user),
+    db: Session = Depends(get_db),
+) -> ProductListResponse:
+    owner_id = _resolve_owner_id(db, current_user)
+    products = db.scalars(
+        select(Product)
+        .where(Product.owner_id == owner_id)
+        .order_by(Product.category.asc(), Product.name.asc())
+    ).all()
     items = [
         ProductResponse(
             id=p.id,
@@ -71,10 +87,16 @@ def list_batches(
     category: str | None = Query(default=None),
     batch_status: str | None = Query(default=None, alias="status"),
     sort: str = Query(default="expiry_date_asc"),
+    current_user: User | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ) -> BatchListResponse:
+    owner_id = _resolve_owner_id(db, current_user)
     today = date.today()
-    stmt = select(Batch).options(joinedload(Batch.product))
+    stmt = (
+        select(Batch)
+        .options(joinedload(Batch.product))
+        .where(Batch.owner_id == owner_id)
+    )
     if sort == "expiry_date_desc":
         stmt = stmt.order_by(Batch.expiry_date.desc())
     elif sort == "qty_desc":
@@ -100,16 +122,26 @@ def list_batches(
 @router.post("/batches", response_model=BatchResponse, status_code=status.HTTP_201_CREATED)
 def create_batch(
     payload: BatchCreateRequest,
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> BatchResponse:
-    product = db.get(Product, payload.product_id)
+    product = db.scalar(
+        select(Product).where(
+            Product.id == payload.product_id,
+            Product.owner_id == current_user.id,
+        )
+    )
     if product is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Produk tidak ditemukan.",
+            detail="Produk tidak ditemukan pada akun Anda.",
         )
-    duplicate = db.scalar(select(Batch).where(Batch.batch_code == payload.batch_code.strip()))
+    duplicate = db.scalar(
+        select(Batch).where(
+            Batch.owner_id == current_user.id,
+            Batch.batch_code == payload.batch_code.strip(),
+        )
+    )
     if duplicate is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -118,6 +150,7 @@ def create_batch(
     today = date.today()
     computed_status = classify_batch_status(payload.expiry_date, product.category, today)
     batch = Batch(
+        owner_id=current_user.id,
         product_id=product.id,
         batch_code=payload.batch_code.strip(),
         qty=payload.qty,
@@ -132,10 +165,19 @@ def create_batch(
     return _serialize_batch(batch, today)
 
 
+@router.post("/batches/clear")
+def clear_batches(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    deleted_count = clear_owner_data(db, current_user.id)
+    return {"status": "CLEARED", "deleted_batches": deleted_count}
+
+
 @router.post("/batches/import", response_model=BatchImportResponse)
 def import_batches(
     payload: BatchImportRequest,
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> BatchImportResponse:
     today = date.today()
@@ -152,9 +194,15 @@ def import_batches(
             skipped_batches += 1
             continue
 
-        product = db.scalar(select(Product).where(Product.sku == clean_sku))
+        product = db.scalar(
+            select(Product).where(
+                Product.owner_id == current_user.id,
+                Product.sku == clean_sku,
+            )
+        )
         if product is None:
             product = Product(
+                owner_id=current_user.id,
                 sku=clean_sku,
                 name=row.product_name.strip(),
                 category=row.category,
@@ -166,7 +214,12 @@ def import_batches(
             db.flush()
             inserted_products += 1
 
-        duplicate_batch = db.scalar(select(Batch).where(Batch.batch_code == clean_batch))
+        duplicate_batch = db.scalar(
+            select(Batch).where(
+                Batch.owner_id == current_user.id,
+                Batch.batch_code == clean_batch,
+            )
+        )
         if duplicate_batch is not None:
             errors.append(f"Baris {index} ({clean_batch}): kode batch sudah ada, dilewati.")
             skipped_batches += 1
@@ -174,6 +227,7 @@ def import_batches(
 
         computed_status = classify_batch_status(row.expiry_date, product.category, today)
         batch = Batch(
+            owner_id=current_user.id,
             product_id=product.id,
             batch_code=clean_batch,
             qty=row.qty,
@@ -197,14 +251,12 @@ def import_batches(
 @router.get("/policy", response_model=PolicyResponse)
 def get_policy(
     store_id: str = Query(default=settings.default_store_id),
+    current_user: User | None = Depends(get_optional_current_user),
     db: Session = Depends(get_db),
 ) -> PolicyResponse:
-    policy = db.scalar(select(StorePolicy).where(StorePolicy.store_id == store_id))
-    if policy is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Kebijakan toko tidak ditemukan.",
-        )
+    owner_id = _resolve_owner_id(db, current_user)
+    policy = ensure_user_policy(db, owner_id, store_id)
+    db.commit()
     return PolicyResponse(
         id=policy.id,
         store_id=policy.store_id,
@@ -218,24 +270,14 @@ def get_policy(
 @router.patch("/policy", response_model=PolicyResponse)
 def update_policy(
     payload: PolicyUpdateRequest,
-    _: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> PolicyResponse:
-    policy = db.scalar(select(StorePolicy).where(StorePolicy.store_id == payload.store_id))
-    if policy is None:
-        policy = StorePolicy(
-            store_id=payload.store_id,
-            min_margin_pct=Decimal(str(payload.min_margin_pct)).quantize(Decimal("0.01")),
-            max_discount_pct=Decimal(str(payload.max_discount_pct)).quantize(Decimal("0.01")),
-            return_charge_pct=Decimal(str(payload.return_charge_pct)).quantize(Decimal("0.01")),
-            cooldown_hours=payload.cooldown_hours,
-        )
-        db.add(policy)
-    else:
-        policy.min_margin_pct = Decimal(str(payload.min_margin_pct)).quantize(Decimal("0.01"))
-        policy.max_discount_pct = Decimal(str(payload.max_discount_pct)).quantize(Decimal("0.01"))
-        policy.return_charge_pct = Decimal(str(payload.return_charge_pct)).quantize(Decimal("0.01"))
-        policy.cooldown_hours = payload.cooldown_hours
+    policy = ensure_user_policy(db, current_user.id, payload.store_id)
+    policy.min_margin_pct = Decimal(str(payload.min_margin_pct)).quantize(Decimal("0.01"))
+    policy.max_discount_pct = Decimal(str(payload.max_discount_pct)).quantize(Decimal("0.01"))
+    policy.return_charge_pct = Decimal(str(payload.return_charge_pct)).quantize(Decimal("0.01"))
+    policy.cooldown_hours = payload.cooldown_hours
     db.commit()
     db.refresh(policy)
     return PolicyResponse(

@@ -9,24 +9,14 @@ from sqlalchemy.orm import Session, joinedload
 from app.config import settings
 from app.deterministic import classify_batch_status, evaluate_batch_economics
 from app.models import AuditRun, Batch, LiquidationProposal, StorePolicy, User
+from app.seed import ensure_user_policy
 
 
 VALID_ROUTES = {"RETURN_SUPPLIER", "CLEARANCE_DISCOUNT", "QUARANTINE"}
 
 
-def _get_policy(db: Session, store_id: str) -> StorePolicy:
-    policy = db.scalar(select(StorePolicy).where(StorePolicy.store_id == store_id))
-    if policy is None:
-        policy = StorePolicy(
-            store_id=store_id,
-            min_margin_pct=Decimal("5.00"),
-            max_discount_pct=Decimal("30.00"),
-            return_charge_pct=Decimal("2.50"),
-            cooldown_hours=24,
-        )
-        db.add(policy)
-        db.flush()
-    return policy
+def _get_policy(db: Session, owner_id: uuid.UUID, store_id: str) -> StorePolicy:
+    return ensure_user_policy(db, owner_id, store_id)
 
 
 def _parse_reference_date(raw_date: str | None) -> date:
@@ -38,15 +28,23 @@ def _parse_reference_date(raw_date: str | None) -> date:
         return date.today()
 
 
-def _scan_expiring_batches(db: Session, reference_date: str) -> dict:
+def _scan_expiring_batches(db: Session, owner_id: uuid.UUID, reference_date: str) -> dict:
     ref_date = _parse_reference_date(reference_date)
     pending_batch_ids = set(
         db.scalars(
-            select(LiquidationProposal.batch_id).where(LiquidationProposal.status == "PENDING_APPROVAL")
+            select(LiquidationProposal.batch_id)
+            .join(Batch, LiquidationProposal.batch_id == Batch.id)
+            .where(
+                Batch.owner_id == owner_id,
+                LiquidationProposal.status == "PENDING_APPROVAL",
+            )
         ).all()
     )
     batches = db.scalars(
-        select(Batch).options(joinedload(Batch.product)).order_by(Batch.expiry_date.asc())
+        select(Batch)
+        .options(joinedload(Batch.product))
+        .where(Batch.owner_id == owner_id)
+        .order_by(Batch.expiry_date.asc())
     ).all()
     candidates: list[dict] = []
     for batch in batches:
@@ -76,8 +74,8 @@ def _scan_expiring_batches(db: Session, reference_date: str) -> dict:
     return {"reference_date": ref_date.isoformat(), "batches": candidates, "count": len(candidates)}
 
 
-def _get_store_policy_payload(db: Session, store_id: str) -> dict:
-    policy = _get_policy(db, store_id)
+def _get_store_policy_payload(db: Session, owner_id: uuid.UUID, store_id: str) -> dict:
+    policy = _get_policy(db, owner_id, store_id)
     return {
         "store_id": policy.store_id,
         "min_margin_pct": float(policy.min_margin_pct),
@@ -89,6 +87,7 @@ def _get_store_policy_payload(db: Session, store_id: str) -> dict:
 
 def _evaluate_liquidation_payload(
     db: Session,
+    owner_id: uuid.UUID,
     batch_id: str,
     store_id: str,
     reference_date: date,
@@ -97,10 +96,14 @@ def _evaluate_liquidation_payload(
         batch_uuid = uuid.UUID(batch_id)
     except ValueError:
         return {"error": "Invalid batch_id format"}
-    batch = db.scalar(select(Batch).options(joinedload(Batch.product)).where(Batch.id == batch_uuid))
+    batch = db.scalar(
+        select(Batch)
+        .options(joinedload(Batch.product))
+        .where(Batch.id == batch_uuid, Batch.owner_id == owner_id)
+    )
     if batch is None:
         return {"error": "Batch not found"}
-    policy = _get_policy(db, store_id)
+    policy = _get_policy(db, owner_id, store_id)
     evaluation = evaluate_batch_economics(
         batch_id=str(batch.id),
         category=batch.product.category,
@@ -138,6 +141,7 @@ def _evaluate_liquidation_payload(
 
 def _create_proposal_record(
     db: Session,
+    owner_id: uuid.UUID,
     audit_run_id: uuid.UUID,
     batch_id: str,
     recommended_route: str,
@@ -157,10 +161,14 @@ def _create_proposal_record(
     )
     if existing_pending is not None:
         return None
-    batch = db.scalar(select(Batch).options(joinedload(Batch.product)).where(Batch.id == batch_uuid))
+    batch = db.scalar(
+        select(Batch)
+        .options(joinedload(Batch.product))
+        .where(Batch.id == batch_uuid, Batch.owner_id == owner_id)
+    )
     if batch is None:
         return None
-    policy = _get_policy(db, store_id)
+    policy = _get_policy(db, owner_id, store_id)
     evaluation = evaluate_batch_economics(
         batch_id=str(batch.id),
         category=batch.product.category,
@@ -202,6 +210,7 @@ def _create_proposal_record(
 
 def _run_gemini_tool_loop(
     db: Session,
+    owner_id: uuid.UUID,
     audit_run: AuditRun,
     instruction: str,
     store_id: str,
@@ -214,15 +223,15 @@ def _run_gemini_tool_loop(
 
     def scan_expiring_batches(reference_date: str = "") -> dict:
         nonlocal scanned_count
-        result = _scan_expiring_batches(db, reference_date or date.today().isoformat())
+        result = _scan_expiring_batches(db, owner_id, reference_date or date.today().isoformat())
         scanned_count = result["count"]
         return result
 
     def get_store_policy(store_id_arg: str = "") -> dict:
-        return _get_store_policy_payload(db, store_id_arg or store_id)
+        return _get_store_policy_payload(db, owner_id, store_id_arg or store_id)
 
     def evaluate_liquidation_options(batch_id: str) -> dict:
-        return _evaluate_liquidation_payload(db, batch_id, store_id, reference_date)
+        return _evaluate_liquidation_payload(db, owner_id, batch_id, store_id, reference_date)
 
     def create_approval_proposal(
         audit_run_id: str,
@@ -232,6 +241,7 @@ def _run_gemini_tool_loop(
     ) -> dict:
         proposal = _create_proposal_record(
             db=db,
+            owner_id=owner_id,
             audit_run_id=audit_run.id,
             batch_id=batch_id,
             recommended_route=recommended_route,
@@ -373,19 +383,21 @@ def _run_gemini_tool_loop(
 
 def _run_deterministic_fallback(
     db: Session,
+    owner_id: uuid.UUID,
     audit_run: AuditRun,
     store_id: str,
     reference_date: date,
 ) -> tuple[list[LiquidationProposal], int]:
-    scan_result = _scan_expiring_batches(db, reference_date.isoformat())
+    scan_result = _scan_expiring_batches(db, owner_id, reference_date.isoformat())
     scanned_count = scan_result["count"]
     created_proposals: list[LiquidationProposal] = []
     for item in scan_result["batches"]:
-        eval_payload = _evaluate_liquidation_payload(db, item["batch_id"], store_id, reference_date)
+        eval_payload = _evaluate_liquidation_payload(db, owner_id, item["batch_id"], store_id, reference_date)
         if "error" in eval_payload:
             continue
         proposal = _create_proposal_record(
             db=db,
+            owner_id=owner_id,
             audit_run_id=audit_run.id,
             batch_id=item["batch_id"],
             recommended_route=eval_payload["recommended_route"],
@@ -427,6 +439,7 @@ def execute_audit_run(
                 future = executor.submit(
                     _run_gemini_tool_loop,
                     db,
+                    triggered_by.id,
                     audit_run,
                     instruction,
                     store_id,
@@ -447,6 +460,7 @@ def execute_audit_run(
     if execution_mode != "GEMINI_HELIUM":
         fallback_proposals, fallback_scanned = _run_deterministic_fallback(
             db,
+            triggered_by.id,
             audit_run,
             store_id,
             reference_date,

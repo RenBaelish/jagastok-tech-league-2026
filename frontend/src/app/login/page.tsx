@@ -37,15 +37,16 @@ export default function LoginPage() {
           description: "Selamat datang kembali di JagaStok.",
           variant: "success",
         });
+        router.replace("/");
       } else {
         await register(name.trim(), email.trim(), password);
         showToast({
           title: "Akun berhasil dibuat",
-          description: "Anda sudah masuk sebagai Manajer Toko.",
+          description: "Silakan pilih template atau unggah CSV untuk mulai.",
           variant: "success",
         });
+        router.replace("/import");
       }
-      router.replace("/");
     } catch (err) {
       showToast({
         title: mode === "login" ? "Gagal masuk" : "Gagal mendaftar",

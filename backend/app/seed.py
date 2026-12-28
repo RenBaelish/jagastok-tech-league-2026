@@ -1,6 +1,7 @@
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.deterministic import classify_batch_status
@@ -171,6 +172,28 @@ def _build_seed_batches(today: date, now_utc: datetime) -> list[dict]:
     ]
 
 
+def ensure_user_policy(db: Session, owner_id: uuid.UUID, store_id: str | None = None) -> StorePolicy:
+    target_store = store_id or settings.default_store_id
+    policy = db.scalar(
+        select(StorePolicy).where(
+            StorePolicy.owner_id == owner_id,
+            StorePolicy.store_id == target_store,
+        )
+    )
+    if policy is None:
+        policy = StorePolicy(
+            owner_id=owner_id,
+            store_id=target_store,
+            min_margin_pct=Decimal("5.00"),
+            max_discount_pct=Decimal("30.00"),
+            return_charge_pct=Decimal("2.50"),
+            cooldown_hours=24,
+        )
+        db.add(policy)
+        db.flush()
+    return policy
+
+
 def ensure_seed_user_and_policy(db: Session) -> tuple[User, StorePolicy]:
     user = db.scalar(select(User).where(User.email == settings.demo_manager_email))
     if user is None:
@@ -183,54 +206,68 @@ def ensure_seed_user_and_policy(db: Session) -> tuple[User, StorePolicy]:
         db.add(user)
         db.flush()
 
-    policy = db.scalar(select(StorePolicy).where(StorePolicy.store_id == settings.default_store_id))
-    if policy is None:
-        policy = StorePolicy(
-            store_id=settings.default_store_id,
-            min_margin_pct=Decimal("5.00"),
-            max_discount_pct=Decimal("30.00"),
-            return_charge_pct=Decimal("2.50"),
-            cooldown_hours=24,
-        )
-        db.add(policy)
-        db.flush()
+    db.execute(update(StorePolicy).where(StorePolicy.owner_id.is_(None)).values(owner_id=user.id))
+    db.execute(update(Product).where(Product.owner_id.is_(None)).values(owner_id=user.id))
+    db.execute(update(Batch).where(Batch.owner_id.is_(None)).values(owner_id=user.id))
+    db.flush()
 
+    policy = ensure_user_policy(db, user.id, settings.default_store_id)
     return user, policy
 
 
 def seed_database_if_empty(db: Session) -> None:
-    ensure_seed_user_and_policy(db)
-    existing_product = db.scalar(select(Product).limit(1))
+    demo_user, _ = ensure_seed_user_and_policy(db)
+    existing_product = db.scalar(
+        select(Product).where(Product.owner_id == demo_user.id).limit(1)
+    )
     if existing_product is not None:
         db.commit()
         return
-    _insert_products_and_batches(db)
+    _insert_products_and_batches(db, demo_user.id)
     db.commit()
 
 
+def clear_owner_data(db: Session, owner_id: uuid.UUID) -> int:
+    owner_batch_ids = select(Batch.id).where(Batch.owner_id == owner_id)
+    owner_proposal_ids = select(LiquidationProposal.id).where(
+        LiquidationProposal.batch_id.in_(owner_batch_ids)
+    )
+    deleted_batches = db.scalars(select(Batch.id).where(Batch.owner_id == owner_id)).all()
+    db.execute(delete(ExecutionLog).where(ExecutionLog.proposal_id.in_(owner_proposal_ids)))
+    db.execute(delete(LiquidationProposal).where(LiquidationProposal.batch_id.in_(owner_batch_ids)))
+    db.execute(delete(AuditRun).where(AuditRun.triggered_by == owner_id))
+    db.execute(delete(Batch).where(Batch.owner_id == owner_id))
+    db.execute(delete(Product).where(Product.owner_id == owner_id))
+    db.commit()
+    return len(deleted_batches)
+
+
 def reset_demo_data(db: Session) -> tuple[int, int]:
-    ensure_seed_user_and_policy(db)
-    db.execute(delete(ExecutionLog))
-    db.execute(delete(LiquidationProposal))
-    db.execute(delete(AuditRun))
-    db.execute(delete(Batch))
-    db.execute(delete(Product))
-    policy = db.scalar(select(StorePolicy).where(StorePolicy.store_id == settings.default_store_id))
-    if policy is not None:
-        policy.min_margin_pct = Decimal("5.00")
-        policy.max_discount_pct = Decimal("30.00")
-        policy.return_charge_pct = Decimal("2.50")
-        policy.cooldown_hours = 24
+    demo_user, policy = ensure_seed_user_and_policy(db)
+    demo_batch_ids = select(Batch.id).where(Batch.owner_id == demo_user.id)
+    demo_proposal_ids = select(LiquidationProposal.id).where(
+        LiquidationProposal.batch_id.in_(demo_batch_ids)
+    )
+    db.execute(delete(ExecutionLog).where(ExecutionLog.proposal_id.in_(demo_proposal_ids)))
+    db.execute(delete(LiquidationProposal).where(LiquidationProposal.batch_id.in_(demo_batch_ids)))
+    db.execute(delete(AuditRun).where(AuditRun.triggered_by == demo_user.id))
+    db.execute(delete(Batch).where(Batch.owner_id == demo_user.id))
+    db.execute(delete(Product).where(Product.owner_id == demo_user.id))
+    policy.min_margin_pct = Decimal("5.00")
+    policy.max_discount_pct = Decimal("30.00")
+    policy.return_charge_pct = Decimal("2.50")
+    policy.cooldown_hours = 24
     db.flush()
-    products_count, batches_count = _insert_products_and_batches(db)
+    products_count, batches_count = _insert_products_and_batches(db, demo_user.id)
     db.commit()
     return products_count, batches_count
 
 
-def _insert_products_and_batches(db: Session) -> tuple[int, int]:
+def _insert_products_and_batches(db: Session, owner_id: uuid.UUID) -> tuple[int, int]:
     sku_map: dict[str, Product] = {}
     for item in SEED_PRODUCTS:
         product = Product(
+            owner_id=owner_id,
             sku=item["sku"],
             name=item["name"],
             category=item["category"],
@@ -249,6 +286,7 @@ def _insert_products_and_batches(db: Session) -> tuple[int, int]:
         product = sku_map[row["sku"]]
         status = classify_batch_status(row["expiry_date"], product.category, today)
         batch = Batch(
+            owner_id=owner_id,
             product_id=product.id,
             batch_code=row["batch_code"],
             qty=row["qty"],

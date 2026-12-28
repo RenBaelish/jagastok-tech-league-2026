@@ -241,3 +241,11 @@ export function resetDemoDataset(): Promise<{ status: string; batches_seeded: nu
     true
   );
 }
+
+export function clearMyBatches(): Promise<{ status: string; deleted_batches: number }> {
+  return apiRequest<{ status: string; deleted_batches: number }>(
+    "/batches/clear",
+    { method: "POST" },
+    true
+  );
+}

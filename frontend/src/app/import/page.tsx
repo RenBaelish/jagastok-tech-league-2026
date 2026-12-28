@@ -2,13 +2,13 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, Database, Download, FileSpreadsheet, Upload, X } from "lucide-react";
+import { ArrowRight, CheckCircle2, Database, Download, FileSpreadsheet, Trash2, Upload, X } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { importBatches } from "@/lib/api";
+import { clearMyBatches, importBatches } from "@/lib/api";
 import { CategoryType } from "@/lib/types";
 import { formatRupiah } from "@/lib/utils";
 
@@ -217,6 +217,9 @@ export default function ImportPage() {
     title: string;
     rows: ImportRowPayload[];
   } | null>(null);
+  const [replaceExisting, setReplaceExisting] = React.useState(false);
+  const [showClearModal, setShowClearModal] = React.useState(false);
+  const [clearing, setClearing] = React.useState(false);
   const [importing, setImporting] = React.useState(false);
   const [importResult, setImportResult] = React.useState<{
     inserted_products: number;
@@ -314,9 +317,13 @@ export default function ImportPage() {
     }
     setImporting(true);
     try {
+      if (replaceExisting) {
+        await clearMyBatches();
+      }
       const result = await importBatches(rows);
       setImportResult(result);
       setTemplatePreview(null);
+      setReplaceExisting(false);
       showToast({
         title: "Import selesai",
         description: `${result.inserted_batches} batch masuk ke database, ${result.skipped_batches} dilewati.`,
@@ -330,6 +337,28 @@ export default function ImportPage() {
       });
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleClearAll = async () => {
+    setClearing(true);
+    try {
+      const res = await clearMyBatches();
+      setShowClearModal(false);
+      setImportResult(null);
+      showToast({
+        title: "Data berhasil dikosongkan",
+        description: `${res.deleted_batches} batch telah dihapus dari akun Anda.`,
+        variant: "info",
+      });
+    } catch (err) {
+      showToast({
+        title: "Gagal menghapus data",
+        description: err instanceof Error ? err.message : "Terjadi kesalahan.",
+        variant: "error",
+      });
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -355,12 +384,25 @@ export default function ImportPage() {
               Pilih template studi kasus siap pakai (1 klik masuk ke database) atau unggah file CSV Anda sendiri.
             </p>
           </div>
-          <Link href="/inventory">
-            <Button variant="outline" size="sm">
-              Lihat stok FEFO
-              <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
-            </Button>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {user ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                onClick={() => setShowClearModal(true)}
+              >
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Kosongkan data
+              </Button>
+            ) : null}
+            <Link href="/inventory">
+              <Button variant="outline" size="sm">
+                Lihat stok FEFO
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+              </Button>
+            </Link>
+          </div>
         </div>
 
         <div className="space-y-3">
@@ -576,6 +618,16 @@ export default function ImportPage() {
                 </table>
               </div>
 
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#e5e7eb] bg-[#f7f8fa] px-3 py-2.5 text-xs text-zinc-700">
+                <input
+                  type="checkbox"
+                  checked={replaceExisting}
+                  onChange={(e) => setReplaceExisting(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-zinc-300 text-[#0F62FE] focus:ring-[#0F62FE]"
+                />
+                <span>Ganti data lama (hapus batch saya saat ini sebelum memasukkan template)</span>
+              </label>
+
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setTemplatePreview(null)}>
                   Batal
@@ -589,6 +641,34 @@ export default function ImportPage() {
                   {importing ? "Memasukkan..." : "Masukkan ke database"}
                 </Button>
               </div>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
+
+      {showClearModal ? (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4">
+          <div className="fixed inset-0" onClick={() => setShowClearModal(false)} />
+          <Card className="relative z-10 w-full max-w-sm border-[#e5e7eb] bg-white shadow-xl">
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle>Kosongkan semua data?</CardTitle>
+                <CardDescription className="mt-1">
+                  Seluruh produk, batch, proposal, dan riwayat audit pada akun Anda akan dihapus.
+                </CardDescription>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setShowClearModal(false)}>
+                <X className="h-4 w-4" strokeWidth={1.75} />
+              </Button>
+            </CardHeader>
+            <CardContent className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setShowClearModal(false)}>
+                Batal
+              </Button>
+              <Button variant="destructive" onClick={() => void handleClearAll()} disabled={clearing}>
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                {clearing ? "Menghapus..." : "Ya, kosongkan"}
+              </Button>
             </CardContent>
           </Card>
         </div>
