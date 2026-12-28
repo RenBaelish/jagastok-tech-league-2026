@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Search,
   Settings,
+  Upload,
   X,
 } from "lucide-react";
 import logoOnly from "@/app/public/logo-only.png";
@@ -32,6 +33,7 @@ import { cn } from "@/lib/utils";
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: Home },
   { href: "/inventory", label: "Stok batch", icon: Boxes },
+  { href: "/import", label: "Import CSV", icon: Upload },
   { href: "/approvals", label: "Approval center", icon: ClipboardCheck },
   { href: "/settings", label: "Pengaturan", icon: Settings },
 ];
@@ -39,6 +41,7 @@ const NAV_ITEMS = [
 const PAGE_LABELS: Record<string, string> = {
   "/": "Overview",
   "/inventory": "Stok batch FEFO",
+  "/import": "Import data CSV",
   "/approvals": "Approval center",
   "/settings": "Pengaturan",
 };
@@ -61,6 +64,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [expanded, setExpanded] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [showDemoModal, setShowDemoModal] = React.useState(false);
+  const [showLogoutModal, setShowLogoutModal] = React.useState(false);
   const [resettingDemo, setResettingDemo] = React.useState(false);
   const currentLabel = PAGE_LABELS[pathname] || "JagaStok";
 
@@ -93,10 +97,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const handleSignOut = () => {
     setShowDemoModal(false);
+    setShowLogoutModal(false);
     signOut();
     showToast({
       title: "Sesi berakhir",
-      description: "Anda keluar dari akun demo Manajer Toko.",
+      description: "Anda keluar dari akun Manajer Toko.",
       variant: "info",
     });
   };
@@ -219,23 +224,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <div className={cn("flex flex-col gap-2.5", expanded ? "w-full" : "items-center")}>
           <Link
-            href="/approvals"
-            title="Antrean persetujuan"
-            aria-label="Antrean persetujuan"
+            href="/settings"
+            title="Notifikasi & status"
+            aria-label="Notifikasi & status"
             className={cn(
               "flex h-9 items-center gap-3 rounded-xl text-zinc-500 transition-colors hover:bg-[#f2f4f8] hover:text-zinc-950",
               expanded ? "w-full px-3 text-xs font-medium" : "w-9 justify-center"
             )}
           >
             <Bell className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} />
-            {expanded ? <span>Persetujuan</span> : null}
+            {expanded ? <span>Notifikasi</span> : null}
           </Link>
 
           {isHydrated && user ? (
             <button
               type="button"
-              onClick={handleSignOut}
-              title={`Keluar (${user.name})`}
+              onClick={() => setShowLogoutModal(true)}
+              title={`Akun (${user.name})`}
               className={cn(
                 "flex items-center gap-2.5 rounded-xl transition-colors hover:bg-[#f2f4f8]",
                 expanded ? "w-full p-2 text-left" : "h-9 w-9 justify-center"
@@ -247,7 +252,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {expanded ? (
                 <div className="min-w-0 flex-1 leading-tight">
                   <div className="truncate text-xs font-medium text-zinc-950">{user.name}</div>
-                  <div className="truncate text-[10px] text-zinc-500">Keluar sesi</div>
+                  <div className="truncate text-[10px] text-zinc-500">Manajer toko</div>
                 </div>
               ) : null}
             </button>
@@ -329,7 +334,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       <div className="text-[10px] text-zinc-500">Manajer toko</div>
                     </div>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={handleSignOut} aria-label="Keluar">
+                  <Button variant="ghost" size="sm" onClick={() => setShowLogoutModal(true)} aria-label="Keluar">
                     <LogOut className="h-4 w-4" strokeWidth={1.75} />
                   </Button>
                 </div>
@@ -382,12 +387,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     Stok FEFO
                   </Button>
                 </Link>
-                <Link href="/approvals" className="hidden sm:inline-flex">
-                  <Button variant="primary" size="sm" className="h-9 px-4">
-                    <ClipboardCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    Approval center
-                  </Button>
-                </Link>
               </>
             ) : (
               <>
@@ -407,6 +406,40 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <main className="w-full flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>
+
+      {showLogoutModal ? (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4 print:hidden">
+          <div className="fixed inset-0" onClick={() => setShowLogoutModal(false)} />
+          <Card className="relative z-10 w-full max-w-sm border-[#e5e7eb] bg-white shadow-xl">
+            <CardHeader className="flex-row items-start justify-between space-y-0">
+              <div>
+                <CardTitle>Keluar dari akun?</CardTitle>
+                <CardDescription className="mt-1">
+                  Anda masuk sebagai <span className="font-medium text-zinc-900">{user?.name}</span> ({user?.email}).
+                </CardDescription>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setShowLogoutModal(false)} aria-label="Tutup">
+                <X className="h-4 w-4" strokeWidth={1.75} />
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <Link href="/settings" onClick={() => setShowLogoutModal(false)} className="block">
+                <Button variant="outline" className="w-full justify-center">
+                  <Settings className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Buka pengaturan
+                </Button>
+              </Link>
+              <Button variant="destructive" className="w-full justify-center" onClick={handleSignOut}>
+                <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Ya, keluar
+              </Button>
+              <Button variant="ghost" className="w-full justify-center" onClick={() => setShowLogoutModal(false)}>
+                Batal
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      ) : null}
 
       {showDemoModal ? (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-4 print:hidden">

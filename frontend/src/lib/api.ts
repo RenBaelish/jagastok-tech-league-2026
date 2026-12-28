@@ -149,6 +149,32 @@ export function createBatch(payload: {
   );
 }
 
+export function importBatches(rows: Array<{
+  sku: string;
+  product_name: string;
+  category: "BAKERY" | "DAIRY" | "PACKAGED" | "LONG_SHELF";
+  batch_code: string;
+  qty: number;
+  cost_price: number;
+  normal_price: number;
+  expiry_date: string;
+  is_returnable: boolean;
+}>): Promise<{
+  inserted_products: number;
+  inserted_batches: number;
+  skipped_batches: number;
+  errors: string[];
+}> {
+  return apiRequest(
+    "/batches/import",
+    {
+      method: "POST",
+      body: JSON.stringify({ rows }),
+    },
+    true
+  );
+}
+
 export function fetchPolicy(storeId = "STORE-01"): Promise<StorePolicy> {
   return apiRequest<StorePolicy>(`/policy?store_id=${encodeURIComponent(storeId)}`);
 }
