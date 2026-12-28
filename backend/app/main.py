@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from app.config import get_cors_origin_list, settings
 from app.database import Base, SessionLocal, engine
-from app.routers import agent, auth, dashboard, inventory, proposals
+from app.routers import agent, auth, dashboard, inventory, proposals, raw_data
 from app.seed import seed_database_if_empty
 
 
@@ -80,3 +80,4 @@ app.include_router(dashboard.router, prefix=settings.api_prefix)
 app.include_router(inventory.router, prefix=settings.api_prefix)
 app.include_router(agent.router, prefix=settings.api_prefix)
 app.include_router(proposals.router, prefix=settings.api_prefix)
+app.include_router(raw_data.router, prefix=settings.api_prefix)

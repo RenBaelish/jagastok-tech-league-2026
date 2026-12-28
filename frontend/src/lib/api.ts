@@ -249,3 +249,62 @@ export function clearMyBatches(): Promise<{ status: string; deleted_batches: num
     true
   );
 }
+
+export interface RawStockRecordItem {
+  id: string;
+  record_code: string;
+  sku: string;
+  product_name: string;
+  category: "BAKERY" | "DAIRY" | "PACKAGED" | "LONG_SHELF";
+  cost_price: number;
+  normal_price: number;
+  expiry_date: string;
+  unit_qty: number;
+  is_returnable: boolean;
+  source_note: string;
+}
+
+export function fetchRawRecords(limit = 25, offset = 0): Promise<{
+  total_rows: number;
+  total_units: number;
+  distinct_groups: number;
+  items: RawStockRecordItem[];
+}> {
+  return apiRequest(`/raw-data?limit=${limit}&offset=${offset}`);
+}
+
+export function generateRawRecords(count = 1000): Promise<{
+  status: string;
+  rows_generated: number;
+  elapsed_ms: number;
+}> {
+  return apiRequest(
+    "/raw-data/generate",
+    {
+      method: "POST",
+      body: JSON.stringify({ count, replace_existing: true }),
+    },
+    true
+  );
+}
+
+export function aggregateRawRecords(): Promise<{
+  status: string;
+  raw_rows_scanned: number;
+  aggregated_batches: number;
+  total_units: number;
+  elapsed_ms: number;
+}> {
+  return apiRequest(
+    "/raw-data/aggregate",
+    {
+      method: "POST",
+      body: JSON.stringify({ replace_existing_batches: true }),
+    },
+    true
+  );
+}
+
+export function clearRawRecords(): Promise<{ status: string }> {
+  return apiRequest("/raw-data/clear", { method: "POST" }, true);
+}

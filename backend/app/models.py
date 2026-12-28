@@ -165,3 +165,21 @@ class ExecutionLog(Base):
     executed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     proposal: Mapped["LiquidationProposal"] = relationship(back_populates="execution_log")
+
+
+class RawStockRecord(Base):
+    __tablename__ = "raw_stock_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+    record_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    sku: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    product_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    cost_price: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    normal_price: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    expiry_date: Mapped[date] = mapped_column(Date, nullable=False)
+    unit_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_returnable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    source_note: Mapped[str] = mapped_column(String(120), nullable=False, default="Scan gudang")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
