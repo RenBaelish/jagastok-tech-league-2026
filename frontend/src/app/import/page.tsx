@@ -2,13 +2,14 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowRight, CheckCircle2, Database, Download, FileSpreadsheet, Trash2, Upload, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowRight, CheckCircle2, Database, Download, FileSpreadsheet, Layers, Trash2, Upload, X } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
-import { clearMyBatches, importBatches } from "@/lib/api";
+import { clearMyBatches, generateRawRecords, importBatches } from "@/lib/api";
 import { CategoryType } from "@/lib/types";
 import { formatRupiah } from "@/lib/utils";
 
@@ -197,8 +198,10 @@ function autoDetectMapping(headers: string[]): Record<TargetField, string> {
 }
 
 export default function ImportPage() {
+  const router = useRouter();
   const { user } = useAuth();
   const { showToast } = useToast();
+  const [generatingRaw, setGeneratingRaw] = React.useState(false);
   const [fileName, setFileName] = React.useState("");
   const [headers, setHeaders] = React.useState<string[]>([]);
   const [rawRows, setRawRows] = React.useState<string[][]>([]);
@@ -340,6 +343,35 @@ export default function ImportPage() {
     }
   };
 
+  const handleGenerateThousandRaw = async () => {
+    if (!user) {
+      showToast({
+        title: "Login diperlukan",
+        description: "Masuk terlebih dahulu untuk membuat 1.000 baris data mentah.",
+        variant: "info",
+      });
+      return;
+    }
+    setGeneratingRaw(true);
+    try {
+      const res = await generateRawRecords(1000);
+      showToast({
+        title: "1.000 baris mentah siap",
+        description: `Tersimpan di database dalam ${res.elapsed_ms} ms. Mengarahkan ke halaman Data mentah.`,
+        variant: "success",
+      });
+      router.push("/raw-data");
+    } catch (err) {
+      showToast({
+        title: "Gagal membuat data mentah",
+        description: err instanceof Error ? err.message : "Terjadi kesalahan.",
+        variant: "error",
+      });
+    } finally {
+      setGeneratingRaw(false);
+    }
+  };
+
   const handleClearAll = async () => {
     setClearing(true);
     try {
@@ -404,6 +436,29 @@ export default function ImportPage() {
             </Link>
           </div>
         </div>
+
+        <Card className="border-[#bfdbfe] bg-[#EDF5FF]">
+          <CardContent className="flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-950">
+                <Layers className="h-4 w-4 text-[#0F62FE]" strokeWidth={1.75} />
+                Simulasi skala besar: 1.000 baris data mentah
+              </div>
+              <p className="mt-1 text-xs text-zinc-700">
+                Isi otomatis 1.000 baris transaksi penerimaan mentah ke database, lalu tinjau di halaman Data mentah dan jalankan agregasi SQL ke stok FEFO sebelum audit.
+              </p>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void handleGenerateThousandRaw()}
+              disabled={generatingRaw || !user}
+            >
+              <Database className="h-3.5 w-3.5" strokeWidth={1.75} />
+              {generatingRaw ? "Membuat..." : "Gunakan 1.000 baris"}
+            </Button>
+          </CardContent>
+        </Card>
 
         <div className="space-y-3">
           <div className="text-xs font-medium text-zinc-600">Pilih template studi kasus (tanpa perlu unduh)</div>
